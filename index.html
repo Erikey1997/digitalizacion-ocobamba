@@ -52,7 +52,7 @@
       </div>
       <p id="apiStatus" class="text-xs text-emerald-700 hidden"></p>
 
-      <!-- Integración / Apoyo con Arena.ai -->
+      <!-- Apoyo con Arena.ai -->
       <div class="border-t border-slate-200 pt-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div class="text-xs text-slate-600">
           <span class="font-bold text-slate-800">Apoyo con Arena (<span class="text-indigo-700">https://arena.ai/</span>):</span>
@@ -376,19 +376,32 @@
       if (parsed.folios) document.getElementById('fieldFolios').value = String(parsed.folios).trim();
     }
 
+    function parsearJsonSinRomper(texto) {
+      if (!texto || typeof texto !== 'string') return null;
+      const limpio = texto
+        .replace(/```json\s*/gi, '')
+        .replace(/```\s*/g, '')
+        .trim();
+      if (!limpio || limpio.startsWith('<')) return null;
+
+      const inicio = limpio.indexOf('{');
+      const fin = limpio.lastIndexOf('}');
+      if (inicio === -1 || fin === -1 || fin <= inicio) return null;
+
+      try {
+        return JSON.parse(limpio.slice(inicio, fin + 1));
+      } catch (_) {
+        return null;
+      }
+    }
+
     function parsearTextoPegadoArena(texto) {
       const limpio = texto.trim();
       if (!limpio) return null;
 
-      // Si es JSON directo o envuelto en bloques ```json
-      const jsonMatch = limpio.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        try {
-          return JSON.parse(jsonMatch[0]);
-        } catch (_) {}
-      }
+      const jsonObj = parsearJsonSinRomper(limpio);
+      if (jsonObj) return jsonObj;
 
-      // Extracción por etiquetas en texto libre copiado desde Arena
       const extraerLinea = (patterns) => {
         for (const re of patterns) {
           const m = limpio.match(re);
@@ -398,17 +411,17 @@
       };
 
       const anioDetectado = extraerLinea([/\ba[ñn]o\b\s*[:\-]?\s*(202[0-7])/i, /\b(202[0-7])\b/]);
-      const documento = extraerLinea([/documento\s*[:\-]\s*(.+)/i, /(?:oficio|nota de pago|comprobante|informe|resoluci[oó]n|planilla)\s*n[°o.]*\s*[^\n]+/i]);
-      const asunto = extraerLinea([/asunto\s*[:\-]\s*(.+)/i, /concepto\s*[:\-]\s*(.+)/i]);
-      const dirigido = extraerLinea([/dirigido(?:\s*\/\s*notificado)?\s*a?\s*[:\-]\s*(.+)/i, /destinatario\s*[:\-]\s*(.+)/i]);
-      const fechaEmision = extraerLinea([/fecha(?:\s*de)?\s*emisi[oó]n\s*[:\-]\s*([^\n]+)/i]);
-      const fechaRecepcion = extraerLinea([/fecha(?:\s*de)?\s*recepci[oó]n\s*[:\-]\s*([^\n]+)/i]);
-      const observacion = extraerLinea([/observaci[oó]n(?:es)?\s*[:\-]\s*(.+)/i, /siaf\s*[:\-]\s*([^\n]+)/i]);
-      const folios = extraerLinea([/folios?\s*[:\-]\s*([^\n]+)/i]);
+      const documento = extraerLinea([/documento\s*[:\-]\s*([^|\n]+)/i, /(?:oficio|nota de pago|comprobante|informe|resoluci[oó]n|planilla)\s*n[°o.]*\s*[^|\n]+/i]);
+      const asunto = extraerLinea([/asunto\s*[:\-]\s*([^|\n]+)/i, /concepto\s*[:\-]\s*([^|\n]+)/i]);
+      const dirigido = extraerLinea([/dirigido(?:\s*\/\s*notificado)?\s*a?\s*[:\-]\s*([^|\n]+)/i, /destinatario\s*[:\-]\s*([^|\n]+)/i]);
+      const fechaEmision = extraerLinea([/fecha(?:\s*de)?\s*emisi[oó]n\s*[:\-]\s*([^|\n]+)/i]);
+      const fechaRecepcion = extraerLinea([/fecha(?:\s*de)?\s*recepci[oó]n\s*[:\-]\s*([^|\n]+)/i]);
+      const observacion = extraerLinea([/observaci[oó]n(?:es)?\s*[:\-]\s*([^|\n]+)/i, /siaf\s*[:\-]\s*([^|\n]+)/i]);
+      const folios = extraerLinea([/folios?\s*[:\-]\s*([^|\n]+)/i]);
 
       return {
         anio: anioDetectado,
-        documento: documento || limpio.split('\n')[0].slice(0, 120),
+        documento: documento || limpio.split(/\n|\|/)[0].slice(0, 120),
         asunto,
         dirigido,
         fechaEmision,
@@ -564,7 +577,6 @@
       mostrarApiStatus('API Key guardada correctamente en este navegador.', false);
     });
 
-    // Controles de apoyo con Arena.ai
     document.getElementById('btnToggleArenaBox').addEventListener('click', () => {
       document.getElementById('arenaPasteBox').classList.toggle('hidden');
     });
@@ -592,7 +604,7 @@
         img.src = dataUrl;
         img.classList.remove('hidden');
         document.getElementById('previewPlaceholder').classList.add('hidden');
-        document.getElementById('ocrStatus').textContent = 'Imagen lista. Pulsa "Analizar y Extraer Datos con IA".';
+        document.getElementById('ocrStatus').textContent = 'Imagen cargada. Pulsa "Analizar y Extraer Datos con IA".';
       };
       reader.readAsDataURL(file);
     }
@@ -600,7 +612,7 @@
     document.getElementById('inputCamara').addEventListener('change', (e) => manejarArchivoImagen(e.target.files[0]));
     document.getElementById('inputImagen').addEventListener('change', (e) => manejarArchivoImagen(e.target.files[0]));
 
-    // Extracción con Gemini (gemini-3.8-flash) con reintentos ante alta demanda
+    // Extracción con Gemini con lectura segura de texto antes de parsear JSON
     document.getElementById('btnAnalizarIA').addEventListener('click', async () => {
       const apiKey = document.getElementById('apiKeyInput').value.trim() || localStorage.getItem(API_KEY_STORAGE);
       if (!apiKey) {
@@ -637,7 +649,7 @@ Responde ÚNICAMENTE con un objeto JSON válido con esas 8 claves.`;
           : `Alta demanda en el servidor. Reintentando (${intento}/${maxIntentos})...`;
 
         try {
-          const resp = await fetch(`[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -651,7 +663,19 @@ Responde ÚNICAMENTE con un objeto JSON válido con esas 8 claves.`;
             })
           });
 
-          const data = await resp.json();
+          const rawBody = await resp.text();
+          const trimmedBody = rawBody.trim();
+
+          if (!trimmedBody || trimmedBody.startsWith('<')) {
+            throw new Error('El servidor respondió con una página HTML o vacía en lugar de datos JSON.');
+          }
+
+          let data = null;
+          try {
+            data = JSON.parse(trimmedBody);
+          } catch (_) {
+            throw new Error('La respuesta del servidor no tiene un formato JSON válido.');
+          }
 
           if (!resp.ok) {
             const msgApi = data.error?.message || 'Error al consultar Gemini API';
@@ -663,10 +687,13 @@ Responde ÚNICAMENTE con un objeto JSON válido con esas 8 claves.`;
             throw new Error(msgApi);
           }
 
-          const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-          const parsed = JSON.parse(rawText);
-          aplicarDatosExtraidos(parsed);
+          const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          const parsed = parsearJsonSinRomper(rawText);
+          if (!parsed) {
+            throw new Error('No se pudo extraer un JSON limpio del contenido devuelto por la IA.');
+          }
 
+          aplicarDatosExtraidos(parsed);
           statusEl.textContent = 'Datos extraídos. Revisa los campos y pulsa "Agregar a la Tabla".';
           exito = true;
           break;
@@ -678,7 +705,7 @@ Responde ÚNICAMENTE con un objeto JSON válido con esas 8 claves.`;
       }
 
       if (!exito && statusEl.textContent.includes('Reintentando')) {
-        statusEl.textContent = 'El servidor sigue con alta demanda. Espera un minuto o usa el apoyo de arena.ai.';
+        statusEl.textContent = 'El servidor sigue con alta demanda. Espera un minuto y vuelve a intentar.';
       }
       btn.disabled = false;
     });
