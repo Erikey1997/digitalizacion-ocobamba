@@ -40,8 +40,8 @@
     <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 space-y-4">
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
-          <h2 class="text-sm font-bold text-slate-800">Lectura Automática con Cámara / Imagen (Gemini API · gemini-3.8-flash)</h2>
-          <p class="text-xs text-slate-500">Tu clave se guarda solo en este navegador e incluye reintentos automáticos ante alta demanda.</p>
+          <h2 class="text-sm font-bold text-slate-800">Lectura Automática con Cámara / Imagen (Gemini API · Multi-modelo)</h2>
+          <p class="text-xs text-slate-500">Tu clave se guarda solo en este navegador e intenta automáticamente modelos alternativos ante alta demanda.</p>
         </div>
         <div class="flex flex-col sm:flex-row gap-2 w-full md:w-auto">
           <input id="apiKeyInput" type="password" placeholder="Pega aquí tu Gemini API Key..." class="border border-slate-300 rounded-lg px-3 py-2 text-sm w-full sm:w-72 focus:outline-none focus:ring-2 focus:ring-emerald-600" />
@@ -282,7 +282,11 @@
   <script>
     const STORAGE_KEY = 'muni_ocobamba_tomos_v1';
     const API_KEY_STORAGE = 'muni_ocobamba_gemini_key_v1';
-    const GEMINI_MODEL = 'gemini-3.8-flash';
+    const GEMINI_MODELS = [
+      'gemini-3.8-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-4-hydrogen'
+    ];
     const ANIOS = ['2020', '2021', '2022', '2023', '2024', '2025', '2026', '2027'];
 
     let currentImageBase64 = null;
@@ -612,7 +616,7 @@
     document.getElementById('inputCamara').addEventListener('change', (e) => manejarArchivoImagen(e.target.files[0]));
     document.getElementById('inputImagen').addEventListener('change', (e) => manejarArchivoImagen(e.target.files[0]));
 
-    // Extracción con Gemini con lectura segura de texto antes de parsear JSON
+    // Extracción con rotación automática entre modelos Gemini y lectura segura de JSON
     document.getElementById('btnAnalizarIA').addEventListener('click', async () => {
       const apiKey = document.getElementById('apiKeyInput').value.trim() || localStorage.getItem(API_KEY_STORAGE);
       if (!apiKey) {
@@ -640,72 +644,70 @@
 
 Responde ÚNICAMENTE con un objeto JSON válido con esas 8 claves.`;
 
-      const maxIntentos = 3;
       let exito = false;
+      let ultimoError = '';
 
-      for (let intento = 1; intento <= maxIntentos; intento++) {
-        statusEl.textContent = intento === 1
-          ? `Analizando documento con Gemini (${GEMINI_MODEL})...`
-          : `Alta demanda en el servidor. Reintentando (${intento}/${maxIntentos})...`;
+      for (const modelo of GEMINI_MODELS) {
+        for (let intento = 1; intento <= 2; intento++) {
+          statusEl.textContent = intento === 1
+            ? `Analizando con ${modelo}...`
+            : `Alta demanda en ${modelo}. Reintentando (${intento}/2)...`;
 
-        try {
-          const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{
-                parts: [
-                  { text: prompt },
-                  { inlineData: { mimeType: currentImageMime, data: currentImageBase64 } }
-                ]
-              }],
-              generationConfig: { responseMimeType: 'application/json' }
-            })
-          });
-
-          const rawBody = await resp.text();
-          const trimmedBody = rawBody.trim();
-
-          if (!trimmedBody || trimmedBody.startsWith('<')) {
-            throw new Error('El servidor respondió con una página HTML o vacía en lugar de datos JSON.');
-          }
-
-          let data = null;
           try {
-            data = JSON.parse(trimmedBody);
-          } catch (_) {
-            throw new Error('La respuesta del servidor no tiene un formato JSON válido.');
-          }
+            const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{
+                  parts: [
+                    { text: prompt },
+                    { inlineData: { mimeType: currentImageMime, data: currentImageBase64 } }
+                  ]
+                }],
+                generationConfig: { responseMimeType: 'application/json' }
+              })
+            });
 
-          if (!resp.ok) {
-            const msgApi = data.error?.message || 'Error al consultar Gemini API';
-            const esAltaDemanda = resp.status === 503 || resp.status === 429 || /high demand|overloaded|unavailable|quota|demand/i.test(msgApi);
-            if (esAltaDemanda && intento < maxIntentos) {
-              await new Promise((r) => setTimeout(r, intento * 2000));
-              continue;
+            const rawBody = await resp.text();
+            const trimmedBody = rawBody.trim();
+
+            if (!trimmedBody || trimmedBody.startsWith('<')) {
+              throw new Error('El servidor respondió con HTML o vacío.');
             }
-            throw new Error(msgApi);
-          }
 
-          const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-          const parsed = parsearJsonSinRomper(rawText);
-          if (!parsed) {
-            throw new Error('No se pudo extraer un JSON limpio del contenido devuelto por la IA.');
-          }
+            const data = JSON.parse(trimmedBody);
 
-          aplicarDatosExtraidos(parsed);
-          statusEl.textContent = 'Datos extraídos. Revisa los campos y pulsa "Agregar a la Tabla".';
-          exito = true;
-          break;
-        } catch (err) {
-          if (intento === maxIntentos) {
-            statusEl.textContent = 'Error en la lectura: ' + err.message;
+            if (!resp.ok) {
+              const msgApi = data.error?.message || 'Error al consultar Gemini API';
+              const esAltaDemanda = resp.status === 503 || resp.status === 429 || /high demand|overloaded|unavailable|quota|demand/i.test(msgApi);
+              ultimoError = msgApi;
+              if (esAltaDemanda && intento < 2) {
+                await new Promise((r) => setTimeout(r, 1500));
+                continue;
+              }
+              break;
+            }
+
+            const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+            const parsed = parsearJsonSinRomper(rawText);
+            if (!parsed) {
+              throw new Error('No se pudo extraer un JSON limpio del contenido devuelto por la IA.');
+            }
+
+            aplicarDatosExtraidos(parsed);
+            statusEl.textContent = `Datos extraídos con ${modelo}. Revisa los campos y pulsa "Agregar a la Tabla".`;
+            exito = true;
+            break;
+          } catch (err) {
+            ultimoError = err.message;
+            break;
           }
         }
+        if (exito) break;
       }
 
-      if (!exito && statusEl.textContent.includes('Reintentando')) {
-        statusEl.textContent = 'El servidor sigue con alta demanda. Espera un minuto y vuelve a intentar.';
+      if (!exito) {
+        statusEl.textContent = `Error en la lectura: ${ultimoError || 'Todos los modelos están con alta demanda en este momento.'}`;
       }
       btn.disabled = false;
     });
