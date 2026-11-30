@@ -36,12 +36,12 @@
   </header>
 
   <main class="max-w-7xl mx-auto px-4 py-5 space-y-5">
-    <!-- Configuración de API Key Gemini -->
-    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+    <!-- Configuración de API Key Gemini + Apoyo Arena.ai -->
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 space-y-4">
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
-          <h2 class="text-sm font-bold text-slate-800">Lectura Automática con Cámara / Imagen (Gemini API)</h2>
-          <p class="text-xs text-slate-500">Tu clave se guarda solo en este navegador para leer documentos como Notas de Pago, Oficios o Rendiciones.</p>
+          <h2 class="text-sm font-bold text-slate-800">Lectura Automática con Cámara / Imagen (Gemini API · gemini-3.8-flash)</h2>
+          <p class="text-xs text-slate-500">Tu clave se guarda solo en este navegador e incluye reintentos automáticos ante alta demanda.</p>
         </div>
         <div class="flex flex-col sm:flex-row gap-2 w-full md:w-auto">
           <input id="apiKeyInput" type="password" placeholder="Pega aquí tu Gemini API Key..." class="border border-slate-300 rounded-lg px-3 py-2 text-sm w-full sm:w-72 focus:outline-none focus:ring-2 focus:ring-emerald-600" />
@@ -50,7 +50,34 @@
           </button>
         </div>
       </div>
-      <p id="apiStatus" class="text-xs mt-2 text-emerald-700 hidden"></p>
+      <p id="apiStatus" class="text-xs text-emerald-700 hidden"></p>
+
+      <!-- Integración / Apoyo con Arena.ai -->
+      <div class="border-t border-slate-200 pt-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div class="text-xs text-slate-600">
+          <span class="font-bold text-slate-800">Apoyo con Arena (<span class="text-indigo-700">https://arena.ai/</span>):</span>
+          Abre Arena para consultar imágenes manualmente y pega aquí su respuesta para rellenar los campos del formulario.
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <a href="https://arena.ai/" target="_blank" rel="noopener noreferrer" class="bg-indigo-100 hover:bg-indigo-200 text-indigo-900 font-semibold px-3 py-1.5 rounded-lg text-xs transition inline-flex items-center">
+            Abrir arena.ai ↗
+          </a>
+          <button id="btnToggleArenaBox" type="button" class="bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold px-3 py-1.5 rounded-lg text-xs cursor-pointer transition">
+            Pegar texto de Arena
+          </button>
+        </div>
+      </div>
+
+      <div id="arenaPasteBox" class="hidden bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+        <label class="block text-xs font-semibold text-slate-700">Pega aquí la respuesta o datos extraídos desde arena.ai:</label>
+        <textarea id="arenaRawText" rows="3" placeholder="Ej. Documento: OFICIO N° 015-2026... Asunto: ... Fecha emisión: ... Folios: 2" class="w-full border border-slate-300 rounded-lg p-2 text-xs bg-white"></textarea>
+        <div class="flex items-center justify-between gap-2">
+          <span id="arenaParseMsg" class="text-xs text-slate-500"></span>
+          <button id="btnApplyArenaText" type="button" class="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-3 py-1.5 rounded-lg text-xs cursor-pointer">
+            Rellenar Formulario desde Texto
+          </button>
+        </div>
+      </div>
     </section>
 
     <!-- Selector de Pestañas por Tomo -->
@@ -255,6 +282,7 @@
   <script>
     const STORAGE_KEY = 'muni_ocobamba_tomos_v1';
     const API_KEY_STORAGE = 'muni_ocobamba_gemini_key_v1';
+    const GEMINI_MODEL = 'gemini-3.8-flash';
     const ANIOS = ['2020', '2021', '2022', '2023', '2024', '2025', '2026', '2027'];
 
     let currentImageBase64 = null;
@@ -330,15 +358,70 @@
     function mostrarApiStatus(msg, isError = false) {
       const el = document.getElementById('apiStatus');
       el.textContent = msg;
-      el.className = `text-xs mt-2 ${isError ? 'text-red-600 font-medium' : 'text-emerald-700 font-medium'}`;
+      el.className = `text-xs mt-1 ${isError ? 'text-red-600 font-medium' : 'text-emerald-700 font-medium'}`;
       el.classList.remove('hidden');
+    }
+
+    function aplicarDatosExtraidos(parsed) {
+      if (!parsed || typeof parsed !== 'object') return;
+      if (parsed.anio && ANIOS.includes(String(parsed.anio).trim())) {
+        document.getElementById('fieldAnio').value = String(parsed.anio).trim();
+      }
+      if (parsed.documento) document.getElementById('fieldDocumento').value = String(parsed.documento).trim();
+      if (parsed.asunto) document.getElementById('fieldAsunto').value = String(parsed.asunto).trim();
+      if (parsed.dirigido) document.getElementById('fieldDirigido').value = String(parsed.dirigido).trim();
+      if (parsed.fechaEmision) document.getElementById('fieldFechaEmision').value = String(parsed.fechaEmision).trim();
+      if (parsed.fechaRecepcion) document.getElementById('fieldFechaRecepcion').value = String(parsed.fechaRecepcion).trim();
+      if (parsed.observacion) document.getElementById('fieldObservacion').value = String(parsed.observacion).trim();
+      if (parsed.folios) document.getElementById('fieldFolios').value = String(parsed.folios).trim();
+    }
+
+    function parsearTextoPegadoArena(texto) {
+      const limpio = texto.trim();
+      if (!limpio) return null;
+
+      // Si es JSON directo o envuelto en bloques ```json
+      const jsonMatch = limpio.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        try {
+          return JSON.parse(jsonMatch[0]);
+        } catch (_) {}
+      }
+
+      // Extracción por etiquetas en texto libre copiado desde Arena
+      const extraerLinea = (patterns) => {
+        for (const re of patterns) {
+          const m = limpio.match(re);
+          if (m && m[1]) return m[1].trim().replace(/^[:\-\s]+/, '');
+        }
+        return '';
+      };
+
+      const anioDetectado = extraerLinea([/\ba[ñn]o\b\s*[:\-]?\s*(202[0-7])/i, /\b(202[0-7])\b/]);
+      const documento = extraerLinea([/documento\s*[:\-]\s*(.+)/i, /(?:oficio|nota de pago|comprobante|informe|resoluci[oó]n|planilla)\s*n[°o.]*\s*[^\n]+/i]);
+      const asunto = extraerLinea([/asunto\s*[:\-]\s*(.+)/i, /concepto\s*[:\-]\s*(.+)/i]);
+      const dirigido = extraerLinea([/dirigido(?:\s*\/\s*notificado)?\s*a?\s*[:\-]\s*(.+)/i, /destinatario\s*[:\-]\s*(.+)/i]);
+      const fechaEmision = extraerLinea([/fecha(?:\s*de)?\s*emisi[oó]n\s*[:\-]\s*([^\n]+)/i]);
+      const fechaRecepcion = extraerLinea([/fecha(?:\s*de)?\s*recepci[oó]n\s*[:\-]\s*([^\n]+)/i]);
+      const observacion = extraerLinea([/observaci[oó]n(?:es)?\s*[:\-]\s*(.+)/i, /siaf\s*[:\-]\s*([^\n]+)/i]);
+      const folios = extraerLinea([/folios?\s*[:\-]\s*([^\n]+)/i]);
+
+      return {
+        anio: anioDetectado,
+        documento: documento || limpio.split('\n')[0].slice(0, 120),
+        asunto,
+        dirigido,
+        fechaEmision,
+        fechaRecepcion,
+        observacion,
+        folios
+      };
     }
 
     function renderAll() {
       const tomo = getTomoActivo();
       document.getElementById('contadorTomos').textContent = `${state.tomos.length} tomo(s) / hoja(s)`;
 
-      // Pestañas de Tomos
       const tabsEl = document.getElementById('tomosTabs');
       tabsEl.innerHTML = '';
       state.tomos.forEach((t, idx) => {
@@ -359,7 +442,6 @@
         tabsEl.appendChild(btn);
       });
 
-      // Cabecera del tomo activo
       document.getElementById('metaNivel').value = tomo.meta.nivel || 'LOCAL';
       document.getElementById('metaDependencia').value = tomo.meta.dependencia || 'GERENCIA GENERAL';
       document.getElementById('metaUnidad').value = tomo.meta.unidad || '';
@@ -371,7 +453,6 @@
         document.getElementById('fieldAnio').value = tomo.meta.anio || '2026';
       }
 
-      // Tabla de registros
       const tbody = document.getElementById('tbodyRegistros');
       tbody.innerHTML = '';
       document.getElementById('totalRegistros').textContent = `${tomo.rows.length} documento(s)`;
@@ -459,7 +540,6 @@
       renderAll();
     }
 
-    // Listeners cabecera del tomo
     ['metaNivel', 'metaDependencia', 'metaUnidad', 'metaDenominacion', 'metaTomo', 'metaAnio'].forEach((id) => {
       document.getElementById(id).addEventListener('input', () => {
         const tomo = getTomoActivo();
@@ -474,7 +554,6 @@
       });
     });
 
-    // Guardar API Key
     document.getElementById('btnSaveApiKey').addEventListener('click', () => {
       const key = document.getElementById('apiKeyInput').value.trim();
       if (!key) {
@@ -485,7 +564,23 @@
       mostrarApiStatus('API Key guardada correctamente en este navegador.', false);
     });
 
-    // Manejo de Imagen / Cámara
+    // Controles de apoyo con Arena.ai
+    document.getElementById('btnToggleArenaBox').addEventListener('click', () => {
+      document.getElementById('arenaPasteBox').classList.toggle('hidden');
+    });
+
+    document.getElementById('btnApplyArenaText').addEventListener('click', () => {
+      const raw = document.getElementById('arenaRawText').value;
+      const msgEl = document.getElementById('arenaParseMsg');
+      const parsed = parsearTextoPegadoArena(raw);
+      if (!parsed) {
+        msgEl.textContent = 'Pega primero algún texto o JSON desde arena.ai.';
+        return;
+      }
+      aplicarDatosExtraidos(parsed);
+      msgEl.textContent = 'Campos rellenados. Revisa y pulsa "Agregar a la Tabla".';
+    });
+
     function manejarArchivoImagen(file) {
       if (!file) return;
       currentImageMime = file.type || 'image/jpeg';
@@ -505,7 +600,7 @@
     document.getElementById('inputCamara').addEventListener('change', (e) => manejarArchivoImagen(e.target.files[0]));
     document.getElementById('inputImagen').addEventListener('change', (e) => manejarArchivoImagen(e.target.files[0]));
 
-    // Extracción con Gemini API
+    // Extracción con Gemini (gemini-3.8-flash) con reintentos ante alta demanda
     document.getElementById('btnAnalizarIA').addEventListener('click', async () => {
       const apiKey = document.getElementById('apiKeyInput').value.trim() || localStorage.getItem(API_KEY_STORAGE);
       if (!apiKey) {
@@ -518,8 +613,8 @@
       }
 
       const btn = document.getElementById('btnAnalizarIA');
+      const statusEl = document.getElementById('ocrStatus');
       btn.disabled = true;
-      document.getElementById('ocrStatus').textContent = 'Analizando documento con Gemini...';
 
       const prompt = `Analiza esta imagen de un documento administrativo o municipal peruano (por ejemplo Nota de Pago SIAF, Comprobante, Oficio, Planilla o Rendición) y extrae los datos para llenar estas columnas exactas en español y mayúsculas cuando corresponda:
 - anio: año del documento o ejercicio (ej. "2026" o "2022")
@@ -533,49 +628,61 @@
 
 Responde ÚNICAMENTE con un objeto JSON válido con esas 8 claves.`;
 
-      try {
-        const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{
-              parts: [
-                { text: prompt },
-                { inlineData: { mimeType: currentImageMime, data: currentImageBase64 } }
-              ]
-            }],
-            generationConfig: { responseMimeType: 'application/json' }
-          })
-        });
+      const maxIntentos = 3;
+      let exito = false;
 
-        const data = await resp.json();
-        if (!resp.ok) {
-          throw new Error(data.error?.message || 'Error al consultar Gemini API');
+      for (let intento = 1; intento <= maxIntentos; intento++) {
+        statusEl.textContent = intento === 1
+          ? `Analizando documento con Gemini (${GEMINI_MODEL})...`
+          : `Alta demanda en el servidor. Reintentando (${intento}/${maxIntentos})...`;
+
+        try {
+          const resp = await fetch(`[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{
+                parts: [
+                  { text: prompt },
+                  { inlineData: { mimeType: currentImageMime, data: currentImageBase64 } }
+                ]
+              }],
+              generationConfig: { responseMimeType: 'application/json' }
+            })
+          });
+
+          const data = await resp.json();
+
+          if (!resp.ok) {
+            const msgApi = data.error?.message || 'Error al consultar Gemini API';
+            const esAltaDemanda = resp.status === 503 || resp.status === 429 || /high demand|overloaded|unavailable|quota|demand/i.test(msgApi);
+            if (esAltaDemanda && intento < maxIntentos) {
+              await new Promise((r) => setTimeout(r, intento * 2000));
+              continue;
+            }
+            throw new Error(msgApi);
+          }
+
+          const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+          const parsed = JSON.parse(rawText);
+          aplicarDatosExtraidos(parsed);
+
+          statusEl.textContent = 'Datos extraídos. Revisa los campos y pulsa "Agregar a la Tabla".';
+          exito = true;
+          break;
+        } catch (err) {
+          if (intento === maxIntentos) {
+            statusEl.textContent = 'Error en la lectura: ' + err.message;
+          }
         }
-
-        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-        const parsed = JSON.parse(rawText);
-
-        if (parsed.anio && ANIOS.includes(String(parsed.anio).trim())) {
-          document.getElementById('fieldAnio').value = String(parsed.anio).trim();
-        }
-        if (parsed.documento) document.getElementById('fieldDocumento').value = String(parsed.documento).trim();
-        if (parsed.asunto) document.getElementById('fieldAsunto').value = String(parsed.asunto).trim();
-        if (parsed.dirigido) document.getElementById('fieldDirigido').value = String(parsed.dirigido).trim();
-        if (parsed.fechaEmision) document.getElementById('fieldFechaEmision').value = String(parsed.fechaEmision).trim();
-        if (parsed.fechaRecepcion) document.getElementById('fieldFechaRecepcion').value = String(parsed.fechaRecepcion).trim();
-        if (parsed.observacion) document.getElementById('fieldObservacion').value = String(parsed.observacion).trim();
-        if (parsed.folios) document.getElementById('fieldFolios').value = String(parsed.folios).trim();
-
-        document.getElementById('ocrStatus').textContent = 'Datos extraídos. Revisa los campos y pulsa "Agregar a la Tabla".';
-      } catch (err) {
-        document.getElementById('ocrStatus').textContent = 'Error en la lectura: ' + err.message;
-      } finally {
-        btn.disabled = false;
       }
+
+      if (!exito && statusEl.textContent.includes('Reintentando')) {
+        statusEl.textContent = 'El servidor sigue con alta demanda. Espera un minuto o usa el apoyo de arena.ai.';
+      }
+      btn.disabled = false;
     });
 
-    // Guardar fila en formulario
     document.getElementById('formRegistro').addEventListener('submit', (e) => {
       e.preventDefault();
       const tomo = getTomoActivo();
@@ -605,7 +712,6 @@ Responde ÚNICAMENTE con un objeto JSON válido con esas 8 claves.`;
 
     document.getElementById('btnLimpiarForm').addEventListener('click', resetForm);
 
-    // Modal Nuevo Tomo
     const modalTomo = document.getElementById('modalNuevoTomo');
     document.getElementById('btnNuevoTomo').addEventListener('click', () => {
       const actual = getTomoActivo();
@@ -637,7 +743,6 @@ Responde ÚNICAMENTE con un objeto JSON válido con esas 8 claves.`;
       modalTomo.classList.remove('flex');
     });
 
-    // Exportar a Excel (.xlsx) con una hoja por Tomo
     document.getElementById('btnExportExcel').addEventListener('click', () => {
       const wb = XLSX.utils.book_new();
       const nombresUsados = new Set();
@@ -696,7 +801,6 @@ Responde ÚNICAMENTE con un objeto JSON válido con esas 8 claves.`;
       XLSX.writeFile(wb, 'Digitalizacion_Archivos_MDO.xlsx');
     });
 
-    // Importar Excel (.xlsx) existente
     document.getElementById('inputImportExcel').addEventListener('change', (e) => {
       const file = e.target.files[0];
       if (!file) return;
