@@ -1,0 +1,765 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sistema de Digitalización de Archivos - Municipalidad Distrital de Ocobamba</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
+    .table-scroll::-webkit-scrollbar { height: 8px; width: 8px; }
+    .table-scroll::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 9999px; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen">
+  <!-- Barra Superior -->
+  <header class="bg-emerald-950 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <p class="text-xs uppercase tracking-wider text-emerald-300 font-semibold">Municipalidad Distrital de Ocobamba</p>
+        <h1 class="text-lg sm:text-xl font-bold leading-tight">Sistema de Digitalización de Archivos por Tomos</h1>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btnNuevoTomo" type="button" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold px-3 py-2 rounded-lg text-sm transition cursor-pointer">
+          + Nuevo Tomo
+        </button>
+        <label class="bg-emerald-800 hover:bg-emerald-700 text-white font-medium px-3 py-2 rounded-lg text-sm transition cursor-pointer">
+          Importar Excel
+          <input id="inputImportExcel" type="file" accept=".xlsx,.xls" class="hidden" />
+        </label>
+        <button id="btnExportExcel" type="button" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-3 py-2 rounded-lg text-sm transition cursor-pointer">
+          Descargar Excel (.xlsx)
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 py-5 space-y-5">
+    <!-- Configuración de API Key Gemini -->
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div>
+          <h2 class="text-sm font-bold text-slate-800">Lectura Automática con Cámara / Imagen (Gemini API)</h2>
+          <p class="text-xs text-slate-500">Tu clave se guarda solo en este navegador para leer documentos como Notas de Pago, Oficios o Rendiciones.</p>
+        </div>
+        <div class="flex flex-col sm:flex-row gap-2 w-full md:w-auto">
+          <input id="apiKeyInput" type="password" placeholder="Pega aquí tu Gemini API Key..." class="border border-slate-300 rounded-lg px-3 py-2 text-sm w-full sm:w-72 focus:outline-none focus:ring-2 focus:ring-emerald-600" />
+          <button id="btnSaveApiKey" type="button" class="bg-slate-800 hover:bg-slate-700 text-white px-4 py-2 rounded-lg text-sm font-medium cursor-pointer">
+            Guardar Key
+          </button>
+        </div>
+      </div>
+      <p id="apiStatus" class="text-xs mt-2 text-emerald-700 hidden"></p>
+    </section>
+
+    <!-- Selector de Pestañas por Tomo -->
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-3">
+      <div class="flex items-center justify-between gap-2 mb-2">
+        <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Hojas / Tomos registrados</span>
+        <span id="contadorTomos" class="text-xs text-slate-500"></span>
+      </div>
+      <div id="tomosTabs" class="flex flex-wrap gap-2"></div>
+    </section>
+
+    <!-- Cabecera Institucional del Tomo Activo -->
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+      <div class="text-center border-b border-slate-200 pb-3 mb-4">
+        <p class="font-extrabold text-slate-900 tracking-wide text-sm sm:text-base">MUNICIPALIDAD DISTRITAL DE OCOBAMBA</p>
+        <p class="text-xs text-slate-500">Cada Tomo activo se exportará como una hoja independiente en el archivo Excel</p>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Nivel de gobierno</label>
+          <input id="metaNivel" type="text" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-slate-50" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Dependencia</label>
+          <input id="metaDependencia" type="text" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Unidad Orgánica</label>
+          <input id="metaUnidad" list="unidadesList" type="text" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
+          <datalist id="unidadesList">
+            <option value="UNIDAD DE TESORERÍA Y RENTAS"></option>
+            <option value="UNIDAD DE ESTADÍSTICA E INFORMACIÓN GERENCIAL"></option>
+            <option value="OFICINA DE CONTABILIDAD"></option>
+            <option value="UNIDAD DE ABASTECIMIENTO Y LOGÍSTICA"></option>
+            <option value="GERENCIA MUNICIPAL"></option>
+          </datalist>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Denominación del archivador</label>
+          <input id="metaDenominacion" type="text" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Tomo</label>
+          <input id="metaTomo" type="text" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm font-semibold" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Año del Tomo</label>
+          <select id="metaAnio" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm font-semibold bg-white"></select>
+        </div>
+      </div>
+    </section>
+
+    <!-- Escaneo con Cámara y Formulario de Registro -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <!-- Cámara / Imagen -->
+      <div class="lg:col-span-5 bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-col justify-between space-y-4">
+        <div>
+          <h2 class="text-base font-bold text-slate-800 mb-1">1. Escanear Documento con Celular o Imagen</h2>
+          <p class="text-xs text-slate-500 mb-3">Toma una foto nítida del documento físico o elige una imagen desde tu galería.</p>
+
+          <div class="grid grid-cols-2 gap-2 mb-3">
+            <label class="bg-blue-600 hover:bg-blue-500 text-white text-center font-semibold py-2.5 px-3 rounded-lg text-sm cursor-pointer transition">
+              Usar Cámara
+              <input id="inputCamara" type="file" accept="image/*" capture="environment" class="hidden" />
+            </label>
+            <label class="bg-slate-700 hover:bg-slate-600 text-white text-center font-semibold py-2.5 px-3 rounded-lg text-sm cursor-pointer transition">
+              Subir Imagen
+              <input id="inputImagen" type="file" accept="image/*" class="hidden" />
+            </label>
+          </div>
+
+          <div id="previewBox" class="border-2 border-dashed border-slate-300 rounded-xl p-3 min-h-[210px] flex items-center justify-center bg-slate-50 text-center">
+            <p id="previewPlaceholder" class="text-xs text-slate-400">Aquí aparecerá la vista previa del documento escaneado.</p>
+            <img id="previewImg" src="" alt="Vista previa del documento" class="max-h-64 rounded-lg object-contain hidden" />
+          </div>
+        </div>
+
+        <button id="btnAnalizarIA" type="button" class="w-full bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-300 text-white font-bold py-2.5 px-4 rounded-lg text-sm transition cursor-pointer">
+          Analizar y Extraer Datos con IA
+        </button>
+        <p id="ocrStatus" class="text-xs text-slate-600 min-h-[18px]"></p>
+      </div>
+
+      <!-- Formulario de Campos de la Tabla -->
+      <form id="formRegistro" class="lg:col-span-7 bg-white rounded-xl shadow-sm border border-slate-200 p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-bold text-slate-800">2. Datos del Documento para la Tabla</h2>
+          <span id="modoEdicionBadge" class="text-xs bg-emerald-100 text-emerald-800 font-semibold px-2.5 py-0.5 rounded-full">Nuevo registro</span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">AÑO</label>
+            <select id="fieldAnio" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm bg-white"></select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">FECHA DE EMISIÓN</label>
+            <input id="fieldFechaEmision" type="text" placeholder="DD/MM/AAAA" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">FOLIOS</label>
+            <input id="fieldFolios" type="text" placeholder="Ej. 1 o 10" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">DOCUMENTO</label>
+          <input id="fieldDocumento" type="text" required placeholder="Ej. NOTA DE PAGO N° 1582... / OFICIO N°..." class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">ASUNTO</label>
+          <textarea id="fieldAsunto" rows="2" placeholder="Detalle o concepto del documento..." class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm"></textarea>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">DIRIGIDO / NOTIFICADO A:</label>
+            <input id="fieldDirigido" type="text" placeholder="Nombre o área destinataria" class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">FECHA DE RECEPCIÓN</label>
+            <input id="fieldFechaRecepcion" type="text" placeholder="DD/MM/AAAA o RENDIDO..." class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">OBSERVACIÓN</label>
+          <input id="fieldObservacion" type="text" placeholder="Registro mesa de partes, estado, expediente SIAF, etc." class="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm" />
+        </div>
+
+        <div class="pt-2 flex flex-wrap items-center justify-end gap-2">
+          <button id="btnLimpiarForm" type="button" class="border border-slate-300 hover:bg-slate-100 text-slate-700 font-medium px-4 py-2 rounded-lg text-sm cursor-pointer">
+            Limpiar
+          </button>
+          <button type="submit" class="bg-emerald-700 hover:bg-emerald-600 text-white font-bold px-5 py-2 rounded-lg text-sm cursor-pointer">
+            Agregar a la Tabla
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Tabla de Registros del Tomo Activo -->
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h2 class="text-base font-bold text-slate-800">Registros del Tomo Seleccionado</h2>
+        <span id="totalRegistros" class="text-xs font-semibold text-slate-500">0 documentos</span>
+      </div>
+
+      <div class="table-scroll overflow-x-auto border border-slate-200 rounded-lg">
+        <table class="min-w-full text-xs text-left border-collapse">
+          <thead class="bg-sky-100 text-slate-900 font-bold uppercase">
+            <tr>
+              <th class="p-2.5 border border-slate-300">ORDEN</th>
+              <th class="p-2.5 border border-slate-300">AÑO</th>
+              <th class="p-2.5 border border-slate-300">DOCUMENTO</th>
+              <th class="p-2.5 border border-slate-300">ASUNTO</th>
+              <th class="p-2.5 border border-slate-300">DIRIGIDO/NOTIFICADO A:</th>
+              <th class="p-2.5 border border-slate-300">FECHA DE EMISIÓN</th>
+              <th class="p-2.5 border border-slate-300">FECHA DE RECEPCIÓN</th>
+              <th class="p-2.5 border border-slate-300">OBSERVACIÓN</th>
+              <th class="p-2.5 border border-slate-300">FOLIOS</th>
+              <th class="p-2.5 border border-slate-300 text-center">ACCIONES</th>
+            </tr>
+          </thead>
+          <tbody id="tbodyRegistros" class="divide-y divide-slate-200 bg-white"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal para Crear Nuevo Tomo -->
+  <div id="modalNuevoTomo" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-xl shadow-xl max-w-md w-full p-5 space-y-4">
+      <h3 class="text-base font-bold text-slate-900">Crear Nuevo Tomo (Nueva Hoja en Excel)</h3>
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Número / Etiqueta del Tomo</label>
+          <input id="nuevoTomoNombre" type="text" placeholder="Ej. II o TOMO 2" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Año del Tomo</label>
+          <select id="nuevoTomoAnio" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"></select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Denominación del archivador</label>
+          <input id="nuevoTomoDenom" type="text" placeholder="Ej. RENDICIÓN DE CUENTAS / NOTAS DE PAGO" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Unidad Orgánica</label>
+          <input id="nuevoTomoUnidad" type="text" value="UNIDAD DE TESORERÍA Y RENTAS" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button id="btnCancelarTomo" type="button" class="border border-slate-300 px-4 py-2 rounded-lg text-sm cursor-pointer">Cancelar</button>
+        <button id="btnConfirmarTomo" type="button" class="bg-emerald-700 hover:bg-emerald-600 text-white font-bold px-4 py-2 rounded-lg text-sm cursor-pointer">Crear Hoja</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'muni_ocobamba_tomos_v1';
+    const API_KEY_STORAGE = 'muni_ocobamba_gemini_key_v1';
+    const ANIOS = ['2020', '2021', '2022', '2023', '2024', '2025', '2026', '2027'];
+
+    let currentImageBase64 = null;
+    let currentImageMime = 'image/jpeg';
+    let editingRowId = null;
+
+    function crearTomoPorDefecto(tomoLabel = 'I', anio = '2026', denominacion = 'RENDICIÓN DE CUENTAS', unidad = 'UNIDAD DE TESORERÍA Y RENTAS') {
+      return {
+        id: 'tomo_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        meta: {
+          nivel: 'LOCAL',
+          dependencia: 'GERENCIA GENERAL',
+          unidad,
+          denominacion,
+          tomo: tomoLabel,
+          anio
+        },
+        rows: []
+      };
+    }
+
+    let state = {
+      activeIndex: 0,
+      tomos: [crearTomoPorDefecto('I', '2026')]
+    };
+
+    function guardarEstado() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    function cargarEstado() {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed.tomos) && parsed.tomos.length > 0) {
+            state = parsed;
+            if (state.activeIndex >= state.tomos.length) state.activeIndex = 0;
+          }
+        } catch (e) {
+          console.error('Error al cargar estado:', e);
+        }
+      }
+      const savedKey = localStorage.getItem(API_KEY_STORAGE);
+      if (savedKey) {
+        document.getElementById('apiKeyInput').value = savedKey;
+        mostrarApiStatus('API Key cargada desde este navegador.', false);
+      }
+    }
+
+    function poblarSelectsAnio() {
+      const selects = [
+        document.getElementById('metaAnio'),
+        document.getElementById('fieldAnio'),
+        document.getElementById('nuevoTomoAnio')
+      ];
+      selects.forEach((sel) => {
+        sel.innerHTML = '';
+        ANIOS.forEach((a) => {
+          const opt = document.createElement('option');
+          opt.value = a;
+          opt.textContent = a;
+          if (a === '2026') opt.selected = true;
+          sel.appendChild(opt);
+        });
+      });
+    }
+
+    function getTomoActivo() {
+      return state.tomos[state.activeIndex];
+    }
+
+    function mostrarApiStatus(msg, isError = false) {
+      const el = document.getElementById('apiStatus');
+      el.textContent = msg;
+      el.className = `text-xs mt-2 ${isError ? 'text-red-600 font-medium' : 'text-emerald-700 font-medium'}`;
+      el.classList.remove('hidden');
+    }
+
+    function renderAll() {
+      const tomo = getTomoActivo();
+      document.getElementById('contadorTomos').textContent = `${state.tomos.length} tomo(s) / hoja(s)`;
+
+      // Pestañas de Tomos
+      const tabsEl = document.getElementById('tomosTabs');
+      tabsEl.innerHTML = '';
+      state.tomos.forEach((t, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const active = idx === state.activeIndex;
+        btn.className = active
+          ? 'bg-emerald-800 text-white px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold shadow-sm cursor-pointer'
+          : 'bg-slate-100 hover:bg-slate-200 text-slate-700 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer';
+        btn.textContent = `Tomo ${t.meta.tomo || idx + 1} (${t.meta.anio}) · ${t.rows.length} reg.`;
+        btn.addEventListener('click', () => {
+          state.activeIndex = idx;
+          editingRowId = null;
+          resetForm();
+          guardarEstado();
+          renderAll();
+        });
+        tabsEl.appendChild(btn);
+      });
+
+      // Cabecera del tomo activo
+      document.getElementById('metaNivel').value = tomo.meta.nivel || 'LOCAL';
+      document.getElementById('metaDependencia').value = tomo.meta.dependencia || 'GERENCIA GENERAL';
+      document.getElementById('metaUnidad').value = tomo.meta.unidad || '';
+      document.getElementById('metaDenominacion').value = tomo.meta.denominacion || '';
+      document.getElementById('metaTomo').value = tomo.meta.tomo || '';
+      document.getElementById('metaAnio').value = tomo.meta.anio || '2026';
+
+      if (!editingRowId) {
+        document.getElementById('fieldAnio').value = tomo.meta.anio || '2026';
+      }
+
+      // Tabla de registros
+      const tbody = document.getElementById('tbodyRegistros');
+      tbody.innerHTML = '';
+      document.getElementById('totalRegistros').textContent = `${tomo.rows.length} documento(s)`;
+
+      if (tomo.rows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="10" class="p-6 text-center text-slate-400">No hay documentos registrados en este Tomo. Escanea uno con tu cámara o agrégalo en el formulario.</td></tr>`;
+        return;
+      }
+
+      tomo.rows.forEach((row, index) => {
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-slate-50';
+        tr.innerHTML = `
+          <td class="p-2.5 border border-slate-200 font-semibold text-center">${index + 1}</td>
+          <td class="p-2.5 border border-slate-200 text-center">${escHtml(row.anio)}</td>
+          <td class="p-2.5 border border-slate-200 font-medium">${escHtml(row.documento)}</td>
+          <td class="p-2.5 border border-slate-200">${escHtml(row.asunto)}</td>
+          <td class="p-2.5 border border-slate-200">${escHtml(row.dirigido)}</td>
+          <td class="p-2.5 border border-slate-200 whitespace-nowrap">${escHtml(row.fechaEmision)}</td>
+          <td class="p-2.5 border border-slate-200">${escHtml(row.fechaRecepcion)}</td>
+          <td class="p-2.5 border border-slate-200">${escHtml(row.observacion)}</td>
+          <td class="p-2.5 border border-slate-200 text-center">${escHtml(row.folios)}</td>
+          <td class="p-2.5 border border-slate-200 text-center whitespace-nowrap">
+            <button type="button" data-edit="${row.id}" class="text-blue-600 hover:underline font-semibold mr-2 cursor-pointer">Editar</button>
+            <button type="button" data-del="${row.id}" class="text-red-600 hover:underline font-semibold cursor-pointer">Eliminar</button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      tbody.querySelectorAll('[data-edit]').forEach((btn) => {
+        btn.addEventListener('click', () => iniciarEdicion(btn.dataset.edit));
+      });
+      tbody.querySelectorAll('[data-del]').forEach((btn) => {
+        btn.addEventListener('click', () => eliminarFila(btn.dataset.del));
+      });
+    }
+
+    function escHtml(val) {
+      return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function resetForm() {
+      const tomo = getTomoActivo();
+      editingRowId = null;
+      document.getElementById('modoEdicionBadge').textContent = 'Nuevo registro';
+      document.getElementById('modoEdicionBadge').className = 'text-xs bg-emerald-100 text-emerald-800 font-semibold px-2.5 py-0.5 rounded-full';
+      document.getElementById('fieldAnio').value = tomo.meta.anio || '2026';
+      document.getElementById('fieldDocumento').value = '';
+      document.getElementById('fieldAsunto').value = '';
+      document.getElementById('fieldDirigido').value = '';
+      document.getElementById('fieldFechaEmision').value = '';
+      document.getElementById('fieldFechaRecepcion').value = '';
+      document.getElementById('fieldObservacion').value = '';
+      document.getElementById('fieldFolios').value = '';
+    }
+
+    function iniciarEdicion(rowId) {
+      const tomo = getTomoActivo();
+      const row = tomo.rows.find((r) => r.id === rowId);
+      if (!row) return;
+      editingRowId = rowId;
+      document.getElementById('modoEdicionBadge').textContent = 'Editando fila';
+      document.getElementById('modoEdicionBadge').className = 'text-xs bg-amber-100 text-amber-900 font-semibold px-2.5 py-0.5 rounded-full';
+      document.getElementById('fieldAnio').value = row.anio || tomo.meta.anio || '2026';
+      document.getElementById('fieldDocumento').value = row.documento || '';
+      document.getElementById('fieldAsunto').value = row.asunto || '';
+      document.getElementById('fieldDirigido').value = row.dirigido || '';
+      document.getElementById('fieldFechaEmision').value = row.fechaEmision || '';
+      document.getElementById('fieldFechaRecepcion').value = row.fechaRecepcion || '';
+      document.getElementById('fieldObservacion').value = row.observacion || '';
+      document.getElementById('fieldFolios').value = row.folios || '';
+      document.getElementById('formRegistro').scrollIntoView({ behavior: 'smooth' });
+    }
+
+    function eliminarFila(rowId) {
+      const tomo = getTomoActivo();
+      tomo.rows = tomo.rows.filter((r) => r.id !== rowId);
+      if (editingRowId === rowId) resetForm();
+      guardarEstado();
+      renderAll();
+    }
+
+    // Listeners cabecera del tomo
+    ['metaNivel', 'metaDependencia', 'metaUnidad', 'metaDenominacion', 'metaTomo', 'metaAnio'].forEach((id) => {
+      document.getElementById(id).addEventListener('input', () => {
+        const tomo = getTomoActivo();
+        tomo.meta.nivel = document.getElementById('metaNivel').value;
+        tomo.meta.dependencia = document.getElementById('metaDependencia').value;
+        tomo.meta.unidad = document.getElementById('metaUnidad').value;
+        tomo.meta.denominacion = document.getElementById('metaDenominacion').value;
+        tomo.meta.tomo = document.getElementById('metaTomo').value;
+        tomo.meta.anio = document.getElementById('metaAnio').value;
+        guardarEstado();
+        renderAll();
+      });
+    });
+
+    // Guardar API Key
+    document.getElementById('btnSaveApiKey').addEventListener('click', () => {
+      const key = document.getElementById('apiKeyInput').value.trim();
+      if (!key) {
+        mostrarApiStatus('Ingresa una API Key válida de Google AI Studio.', true);
+        return;
+      }
+      localStorage.setItem(API_KEY_STORAGE, key);
+      mostrarApiStatus('API Key guardada correctamente en este navegador.', false);
+    });
+
+    // Manejo de Imagen / Cámara
+    function manejarArchivoImagen(file) {
+      if (!file) return;
+      currentImageMime = file.type || 'image/jpeg';
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const dataUrl = e.target.result;
+        currentImageBase64 = dataUrl.split(',')[1];
+        const img = document.getElementById('previewImg');
+        img.src = dataUrl;
+        img.classList.remove('hidden');
+        document.getElementById('previewPlaceholder').classList.add('hidden');
+        document.getElementById('ocrStatus').textContent = 'Imagen lista. Pulsa "Analizar y Extraer Datos con IA".';
+      };
+      reader.readAsDataURL(file);
+    }
+
+    document.getElementById('inputCamara').addEventListener('change', (e) => manejarArchivoImagen(e.target.files[0]));
+    document.getElementById('inputImagen').addEventListener('change', (e) => manejarArchivoImagen(e.target.files[0]));
+
+    // Extracción con Gemini API
+    document.getElementById('btnAnalizarIA').addEventListener('click', async () => {
+      const apiKey = document.getElementById('apiKeyInput').value.trim() || localStorage.getItem(API_KEY_STORAGE);
+      if (!apiKey) {
+        document.getElementById('ocrStatus').textContent = 'Falta tu Gemini API Key. Guárdala arriba primero.';
+        return;
+      }
+      if (!currentImageBase64) {
+        document.getElementById('ocrStatus').textContent = 'Primero toma una foto o sube una imagen del documento.';
+        return;
+      }
+
+      const btn = document.getElementById('btnAnalizarIA');
+      btn.disabled = true;
+      document.getElementById('ocrStatus').textContent = 'Analizando documento con Gemini...';
+
+      const prompt = `Analiza esta imagen de un documento administrativo o municipal peruano (por ejemplo Nota de Pago SIAF, Comprobante, Oficio, Planilla o Rendición) y extrae los datos para llenar estas columnas exactas en español y mayúsculas cuando corresponda:
+- anio: año del documento o ejercicio (ej. "2026" o "2022")
+- documento: tipo y número de documento (ej. "NOTA DE PAGO N° 1582.26.84.2603118" o "OFICIO N° ...")
+- asunto: resumen breve del concepto, motivo o descripción del trámite
+- dirigido: persona o área destinataria / responsable / girado / notificado (si aplica)
+- fechaEmision: fecha de emisión del documento en formato DD/MM/AAAA si aparece
+- fechaRecepcion: fecha de recepción, fecha de pago o estado de rendición si aparece
+- observacion: datos complementarios útiles (expediente SIAF, RUC, número de documento interno, registro mesa de partes, etc.)
+- folios: cantidad de folios o páginas (ej. "1")
+
+Responde ÚNICAMENTE con un objeto JSON válido con esas 8 claves.`;
+
+      try {
+        const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{
+              parts: [
+                { text: prompt },
+                { inlineData: { mimeType: currentImageMime, data: currentImageBase64 } }
+              ]
+            }],
+            generationConfig: { responseMimeType: 'application/json' }
+          })
+        });
+
+        const data = await resp.json();
+        if (!resp.ok) {
+          throw new Error(data.error?.message || 'Error al consultar Gemini API');
+        }
+
+        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+        const parsed = JSON.parse(rawText);
+
+        if (parsed.anio && ANIOS.includes(String(parsed.anio).trim())) {
+          document.getElementById('fieldAnio').value = String(parsed.anio).trim();
+        }
+        if (parsed.documento) document.getElementById('fieldDocumento').value = String(parsed.documento).trim();
+        if (parsed.asunto) document.getElementById('fieldAsunto').value = String(parsed.asunto).trim();
+        if (parsed.dirigido) document.getElementById('fieldDirigido').value = String(parsed.dirigido).trim();
+        if (parsed.fechaEmision) document.getElementById('fieldFechaEmision').value = String(parsed.fechaEmision).trim();
+        if (parsed.fechaRecepcion) document.getElementById('fieldFechaRecepcion').value = String(parsed.fechaRecepcion).trim();
+        if (parsed.observacion) document.getElementById('fieldObservacion').value = String(parsed.observacion).trim();
+        if (parsed.folios) document.getElementById('fieldFolios').value = String(parsed.folios).trim();
+
+        document.getElementById('ocrStatus').textContent = 'Datos extraídos. Revisa los campos y pulsa "Agregar a la Tabla".';
+      } catch (err) {
+        document.getElementById('ocrStatus').textContent = 'Error en la lectura: ' + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Guardar fila en formulario
+    document.getElementById('formRegistro').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const tomo = getTomoActivo();
+      const payload = {
+        id: editingRowId || ('row_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
+        anio: document.getElementById('fieldAnio').value,
+        documento: document.getElementById('fieldDocumento').value.trim(),
+        asunto: document.getElementById('fieldAsunto').value.trim(),
+        dirigido: document.getElementById('fieldDirigido').value.trim(),
+        fechaEmision: document.getElementById('fieldFechaEmision').value.trim(),
+        fechaRecepcion: document.getElementById('fieldFechaRecepcion').value.trim(),
+        observacion: document.getElementById('fieldObservacion').value.trim(),
+        folios: document.getElementById('fieldFolios').value.trim()
+      };
+
+      if (editingRowId) {
+        const idx = tomo.rows.findIndex((r) => r.id === editingRowId);
+        if (idx !== -1) tomo.rows[idx] = payload;
+      } else {
+        tomo.rows.push(payload);
+      }
+
+      guardarEstado();
+      resetForm();
+      renderAll();
+    });
+
+    document.getElementById('btnLimpiarForm').addEventListener('click', resetForm);
+
+    // Modal Nuevo Tomo
+    const modalTomo = document.getElementById('modalNuevoTomo');
+    document.getElementById('btnNuevoTomo').addEventListener('click', () => {
+      const actual = getTomoActivo();
+      document.getElementById('nuevoTomoNombre').value = '';
+      document.getElementById('nuevoTomoAnio').value = actual.meta.anio || '2026';
+      document.getElementById('nuevoTomoDenom').value = actual.meta.denominacion || 'RENDICIÓN DE CUENTAS';
+      document.getElementById('nuevoTomoUnidad').value = actual.meta.unidad || 'UNIDAD DE TESORERÍA Y RENTAS';
+      modalTomo.classList.remove('hidden');
+      modalTomo.classList.add('flex');
+    });
+
+    document.getElementById('btnCancelarTomo').addEventListener('click', () => {
+      modalTomo.classList.add('hidden');
+      modalTomo.classList.remove('flex');
+    });
+
+    document.getElementById('btnConfirmarTomo').addEventListener('click', () => {
+      const nombre = document.getElementById('nuevoTomoNombre').value.trim() || String(state.tomos.length + 1);
+      const anio = document.getElementById('nuevoTomoAnio').value;
+      const denom = document.getElementById('nuevoTomoDenom').value.trim() || 'ARCHIVADOR';
+      const unidad = document.getElementById('nuevoTomoUnidad').value.trim() || 'UNIDAD DE TESORERÍA Y RENTAS';
+
+      state.tomos.push(crearTomoPorDefecto(nombre, anio, denom, unidad));
+      state.activeIndex = state.tomos.length - 1;
+      guardarEstado();
+      resetForm();
+      renderAll();
+      modalTomo.classList.add('hidden');
+      modalTomo.classList.remove('flex');
+    });
+
+    // Exportar a Excel (.xlsx) con una hoja por Tomo
+    document.getElementById('btnExportExcel').addEventListener('click', () => {
+      const wb = XLSX.utils.book_new();
+      const nombresUsados = new Set();
+
+      state.tomos.forEach((t, idx) => {
+        const baseName = `TOMO ${t.meta.tomo || (idx + 1)} (${t.meta.anio || ''})`.replace(/[\\/?*[\]:]/g, '').slice(0, 31);
+        let sheetName = baseName || `HOJA_${idx + 1}`;
+        let counter = 2;
+        while (nombresUsados.has(sheetName)) {
+          sheetName = `${baseName.slice(0, 27)}_${counter++}`;
+        }
+        nombresUsados.add(sheetName);
+
+        const aoa = [
+          [null, 'MUNICIPALIDAD DISTRITAL DE OCOBAMBA'],
+          [null, 'Nivel de gobierno:', null, null, t.meta.nivel || 'LOCAL'],
+          [null, 'Dependencia:', null, null, t.meta.dependencia || 'GERENCIA GENERAL'],
+          [null, 'Unidad Orgánica:', null, null, t.meta.unidad || ''],
+          [null, 'Denominación del archivador:', null, null, t.meta.denominacion || ''],
+          [null, 'Tomo:', null, null, t.meta.tomo || ''],
+          [null, 'Año:', null, null, t.meta.anio || ''],
+          [],
+          [
+            null,
+            'ORDEN',
+            'AÑO',
+            'DOCUMENTO',
+            'ASUNTO',
+            'DIRIGIDO/NOTIFICADO A:',
+            'FECHA DE EMISIÓN',
+            'FECHA DE RECEPCIÓN',
+            'OBSERVACIÓN',
+            'FOLIOS'
+          ]
+        ];
+
+        t.rows.forEach((r, i) => {
+          aoa.push([
+            null,
+            i + 1,
+            r.anio || '',
+            r.documento || '',
+            r.asunto || '',
+            r.dirigido || '',
+            r.fechaEmision || '',
+            r.fechaRecepcion || '',
+            r.observacion || '',
+            r.folios || ''
+          ]);
+        });
+
+        const ws = XLSX.utils.aoa_to_sheet(aoa);
+        XLSX.utils.book_append_sheet(wb, ws, sheetName);
+      });
+
+      XLSX.writeFile(wb, 'Digitalizacion_Archivos_MDO.xlsx');
+    });
+
+    // Importar Excel (.xlsx) existente
+    document.getElementById('inputImportExcel').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        try {
+          const data = new Uint8Array(evt.target.result);
+          const wb = XLSX.read(data, { type: 'array' });
+          const importados = [];
+
+          wb.SheetNames.forEach((name, sIdx) => {
+            const ws = wb.Sheets[name];
+            const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+
+            const getVal = (rowIdx, colIdx) => (rows[rowIdx] && rows[rowIdx][colIdx] !== undefined ? String(rows[rowIdx][colIdx]).trim() : '');
+
+            const tomoObj = crearTomoPorDefecto(
+              getVal(5, 4) || name,
+              getVal(6, 4) || '2026',
+              getVal(4, 4) || name,
+              getVal(3, 4) || 'UNIDAD DE TESORERÍA Y RENTAS'
+            );
+            tomoObj.meta.nivel = getVal(1, 4) || 'LOCAL';
+            tomoObj.meta.dependencia = getVal(2, 4) || 'GERENCIA GENERAL';
+
+            for (let r = 9; r < rows.length; r++) {
+              const row = rows[r] || [];
+              const doc = String(row[3] || '').trim();
+              const asunto = String(row[4] || '').trim();
+              if (!doc && !asunto) continue;
+              tomoObj.rows.push({
+                id: 'imp_' + sIdx + '_' + r + '_' + Math.random().toString(36).slice(2, 6),
+                anio: String(row[2] || tomoObj.meta.anio || '2026').trim(),
+                documento: doc,
+                asunto,
+                dirigido: String(row[5] || '').trim(),
+                fechaEmision: String(row[6] || '').trim(),
+                fechaRecepcion: String(row[7] || '').trim(),
+                observacion: String(row[8] || '').trim(),
+                folios: String(row[9] || '').trim()
+              });
+            }
+            importados.push(tomoObj);
+          });
+
+          if (importados.length > 0) {
+            state.tomos = importados;
+            state.activeIndex = 0;
+            guardarEstado();
+            resetForm();
+            renderAll();
+          }
+        } catch (err) {
+          alert('No se pudo leer el archivo Excel: ' + err.message);
+        }
+        e.target.value = '';
+      };
+      reader.readAsArrayBuffer(file);
+    });
+
+    poblarSelectsAnio();
+    cargarEstado();
+    renderAll();
+  </script>
+</body>
+</html>
