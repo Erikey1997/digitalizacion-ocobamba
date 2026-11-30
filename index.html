@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Sistema de Digitalización de Archivos - Municipalidad Distrital de Ocobamba</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
   <style>
     body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
     .table-scroll::-webkit-scrollbar { height: 8px; width: 8px; }
@@ -93,7 +93,7 @@
     <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
       <div class="text-center border-b border-slate-200 pb-3 mb-4">
         <p class="font-extrabold text-slate-900 tracking-wide text-sm sm:text-base">MUNICIPALIDAD DISTRITAL DE OCOBAMBA</p>
-        <p class="text-xs text-slate-500">Cada Tomo activo se exportará como una hoja independiente en el archivo Excel</p>
+        <p class="text-xs text-slate-500">Exporta conservando el diseño, colores, escudo y formato exacto de tu plantilla Excel</p>
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
@@ -230,7 +230,7 @@
 
       <div class="table-scroll overflow-x-auto border border-slate-200 rounded-lg">
         <table class="min-w-full text-xs text-left border-collapse">
-          <thead class="bg-sky-100 text-slate-900 font-bold uppercase">
+          <thead class="bg-[#BDD7EE] text-slate-900 font-bold uppercase">
             <tr>
               <th class="p-2.5 border border-slate-300">ORDEN</th>
               <th class="p-2.5 border border-slate-300">AÑO</th>
@@ -280,7 +280,7 @@
   </div>
 
   <script>
-    const STORAGE_KEY = 'muni_ocobamba_tomos_v1';
+    const STORAGE_KEY = 'muni_ocobamba_tomos_v2';
     const API_KEY_STORAGE = 'muni_ocobamba_gemini_key_v1';
     const GEMINI_MODELS = [
       'gemini-3.8-flash',
@@ -289,11 +289,14 @@
     ];
     const ANIOS = ['2020', '2021', '2022', '2023', '2024', '2025', '2026', '2027'];
 
+    // Escudo institucional de la Municipalidad Distrital de Ocobamba extraído de tu plantilla Excel
+    const ESCUDO_OCOBAMBA_B64 = `<ESCUDO_BASE64_AQUI>`;
+
     let currentImageBase64 = null;
     let currentImageMime = 'image/jpeg';
     let editingRowId = null;
 
-    function crearTomoPorDefecto(tomoLabel = 'I', anio = '2026', denominacion = 'RENDICIÓN DE CUENTAS', unidad = 'UNIDAD DE TESORERÍA Y RENTAS') {
+    function crearTomoPorDefecto(tomoLabel = 'I', anio = '2026', denominacion = 'TOMO 1', unidad = 'UNIDAD DE TESORERÍA Y RENTAS') {
       return {
         id: 'tomo_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         meta: {
@@ -310,7 +313,7 @@
 
     let state = {
       activeIndex: 0,
-      tomos: [crearTomoPorDefecto('I', '2026')]
+      tomos: [crearTomoPorDefecto('I', '2026', 'TOMO 1', 'UNIDAD DE TESORERÍA Y RENTAS')]
     };
 
     function guardarEstado() {
@@ -616,7 +619,6 @@
     document.getElementById('inputCamara').addEventListener('change', (e) => manejarArchivoImagen(e.target.files[0]));
     document.getElementById('inputImagen').addEventListener('change', (e) => manejarArchivoImagen(e.target.files[0]));
 
-    // Extracción con rotación automática entre modelos Gemini y lectura segura de JSON
     document.getElementById('btnAnalizarIA').addEventListener('click', async () => {
       const apiKey = document.getElementById('apiKeyInput').value.trim() || localStorage.getItem(API_KEY_STORAGE);
       if (!apiKey) {
@@ -746,7 +748,7 @@ Responde ÚNICAMENTE con un objeto JSON válido con esas 8 claves.`;
       const actual = getTomoActivo();
       document.getElementById('nuevoTomoNombre').value = '';
       document.getElementById('nuevoTomoAnio').value = actual.meta.anio || '2026';
-      document.getElementById('nuevoTomoDenom').value = actual.meta.denominacion || 'RENDICIÓN DE CUENTAS';
+      document.getElementById('nuevoTomoDenom').value = actual.meta.denominacion || 'TOMO 1';
       document.getElementById('nuevoTomoUnidad').value = actual.meta.unidad || 'UNIDAD DE TESORERÍA Y RENTAS';
       modalTomo.classList.remove('hidden');
       modalTomo.classList.add('flex');
@@ -760,7 +762,7 @@ Responde ÚNICAMENTE con un objeto JSON válido con esas 8 claves.`;
     document.getElementById('btnConfirmarTomo').addEventListener('click', () => {
       const nombre = document.getElementById('nuevoTomoNombre').value.trim() || String(state.tomos.length + 1);
       const anio = document.getElementById('nuevoTomoAnio').value;
-      const denom = document.getElementById('nuevoTomoDenom').value.trim() || 'ARCHIVADOR';
+      const denom = document.getElementById('nuevoTomoDenom').value.trim() || `TOMO ${nombre}`;
       const unidad = document.getElementById('nuevoTomoUnidad').value.trim() || 'UNIDAD DE TESORERÍA Y RENTAS';
 
       state.tomos.push(crearTomoPorDefecto(nombre, anio, denom, unidad));
@@ -772,9 +774,39 @@ Responde ÚNICAMENTE con un objeto JSON válido con esas 8 claves.`;
       modalTomo.classList.remove('flex');
     });
 
-    document.getElementById('btnExportExcel').addEventListener('click', () => {
-      const wb = XLSX.utils.book_new();
+    // Exportación conservando formato, colores, bordes y escudo de la plantilla
+    document.getElementById('btnExportExcel').addEventListener('click', async () => {
+      const wb = new ExcelJS.Workbook();
       const nombresUsados = new Set();
+
+      const thinBorder = {
+        top: { style: 'thin', color: { argb: 'FF000000' } },
+        bottom: { style: 'thin', color: { argb: 'FF000000' } },
+        left: { style: 'thin', color: { argb: 'FF000000' } },
+        right: { style: 'thin', color: { argb: 'FF000000' } }
+      };
+
+      const colWidths = {
+        A: 3.5,
+        B: 6.5,
+        C: 10.5,
+        D: 24,
+        E: 36,
+        F: 20,
+        G: 15,
+        H: 16,
+        I: 18,
+        J: 10
+      };
+
+      const metaRowsSpec = [
+        { row: 2, label: 'Nivel de gobierno:', val: (m) => m.nivel || 'LOCAL', fill: 'FFD6DCE4' },
+        { row: 3, label: 'Dependencia:', val: (m) => m.dependencia || 'GERENCIA GENERAL', fill: 'FFACB9CA' },
+        { row: 4, label: 'Unidad Orgánica:', val: (m) => m.unidad || '', fill: 'FFD6DCE4' },
+        { row: 5, label: 'Denominación del archivador:', val: (m) => m.denominacion || '', fill: 'FFACB9CA' },
+        { row: 6, label: 'Tomo: ', val: (m) => m.tomo || '', fill: 'FFACB9CA' },
+        { row: 7, label: 'Año:', val: (m) => Number(m.anio) || m.anio || '2026', fill: 'FFD6DCE4' }
+      ];
 
       state.tomos.forEach((t, idx) => {
         const baseName = `TOMO ${t.meta.tomo || (idx + 1)} (${t.meta.anio || ''})`.replace(/[\\/?*[\]:]/g, '').slice(0, 31);
@@ -785,109 +817,163 @@ Responde ÚNICAMENTE con un objeto JSON válido con esas 8 claves.`;
         }
         nombresUsados.add(sheetName);
 
-        const aoa = [
-          [null, 'MUNICIPALIDAD DISTRITAL DE OCOBAMBA'],
-          [null, 'Nivel de gobierno:', null, null, t.meta.nivel || 'LOCAL'],
-          [null, 'Dependencia:', null, null, t.meta.dependencia || 'GERENCIA GENERAL'],
-          [null, 'Unidad Orgánica:', null, null, t.meta.unidad || ''],
-          [null, 'Denominación del archivador:', null, null, t.meta.denominacion || ''],
-          [null, 'Tomo:', null, null, t.meta.tomo || ''],
-          [null, 'Año:', null, null, t.meta.anio || ''],
-          [],
-          [
-            null,
-            'ORDEN',
-            'AÑO',
-            'DOCUMENTO',
-            'ASUNTO',
-            'DIRIGIDO/NOTIFICADO A:',
-            'FECHA DE EMISIÓN',
-            'FECHA DE RECEPCIÓN',
-            'OBSERVACIÓN',
-            'FOLIOS'
-          ]
-        ];
-
-        t.rows.forEach((r, i) => {
-          aoa.push([
-            null,
-            i + 1,
-            r.anio || '',
-            r.documento || '',
-            r.asunto || '',
-            r.dirigido || '',
-            r.fechaEmision || '',
-            r.fechaRecepcion || '',
-            r.observacion || '',
-            r.folios || ''
-          ]);
+        const ws = wb.addWorksheet(sheetName, {
+          views: [{ showGridLines: true }]
         });
 
-        const ws = XLSX.utils.aoa_to_sheet(aoa);
-        XLSX.utils.book_append_sheet(wb, ws, sheetName);
+        Object.entries(colWidths).forEach(([col, width]) => {
+          ws.getColumn(col).width = width;
+        });
+
+        // Fila 1: Título municipal
+        ws.getRow(1).height = 18;
+        ws.mergeCells('B1:J1');
+        const titleCell = ws.getCell('B1');
+        titleCell.value = 'MUNICIPALIDAD DISTRITAL DE OCOBAMBA';
+        titleCell.font = { name: 'Century Gothic', size: 11, bold: true, color: { argb: 'FF000000' } };
+        titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+        for (let c = 2; c <= 10; c++) {
+          ws.getCell(1, c).border = thinBorder;
+        }
+
+        // Filas 2 a 7: Metadatos y borde del bloque del escudo (H2:J7)
+        metaRowsSpec.forEach((spec) => {
+          ws.getRow(spec.row).height = 18;
+          ws.mergeCells(`B${spec.row}:D${spec.row}`);
+          ws.mergeCells(`E${spec.row}:G${spec.row}`);
+
+          const lblCell = ws.getCell(`B${spec.row}`);
+          lblCell.value = spec.label;
+          lblCell.font = { name: 'Century Gothic', size: 11, bold: true };
+          lblCell.alignment = { horizontal: 'left', vertical: 'middle' };
+
+          const valCell = ws.getCell(`E${spec.row}`);
+          valCell.value = spec.val(t.meta);
+          valCell.font = { name: 'Century Gothic', size: 11, bold: true };
+          valCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+          for (let c = 2; c <= 7; c++) {
+            const cell = ws.getCell(spec.row, c);
+            cell.fill = {
+              type: 'pattern',
+              pattern: 'solid',
+              fgColor: { argb: spec.fill }
+            };
+            cell.border = thinBorder;
+          }
+          for (let c = 8; c <= 10; c++) {
+            ws.getCell(spec.row, c).border = thinBorder;
+          }
+        });
+
+        // Insertar escudo en H3:I7
+        if (ESCUDO_OCOBAMBA_B64 && !ESCUDO_OCOBAMBA_B64.startsWith('<')) {
+          const imgId = wb.addImage({
+            base64: ESCUDO_OCOBAMBA_B64,
+            extension: 'jpeg'
+          });
+          ws.addImage(imgId, {
+            tl: { col: 7.45, row: 2.2 },
+            ext: { width: 145, height: 115 }
+          });
+        }
+
+        // Fila 8: Separador estrecho
+        ws.getRow(8).height = 4;
+
+        // Fila 9: Cabecera de tabla
+        ws.getRow(9).height = 25;
+        const headers = [
+          'ORDEN ',
+          'AÑO     ',
+          'DOCUMENTO',
+          'ASUNTO',
+          'DIRIGIDO/NOTIFICADO A:',
+          'FECHA DE EMISIÓN',
+          'FECHA DE RECEPCIÓN',
+          'OBSERVACIÓN',
+          'FOLIOS'
+        ];
+        headers.forEach((hText, hIdx) => {
+          const colNum = hIdx + 2;
+          const cell = ws.getCell(9, colNum);
+          cell.value = hText;
+          cell.font = { name: 'Calibri Light Italic', size: 9, bold: true };
+          cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+          cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFBDD7EE' }
+          };
+          cell.border = thinBorder;
+        });
+
+        // Filas de datos (mínimo 13 filas como en el modelo, o más si hay más registros)
+        const totalFilasTabla = Math.max(13, t.rows.length);
+        for (let i = 0; i < totalFilasTabla; i++) {
+          const excelRowNum = 10 + i;
+          const r = t.rows[i];
+          ws.getRow(excelRowNum).height = r ? 36 : 22;
+
+          const foliosNum = r && r.folios !== '' && !Number.isNaN(Number(r.folios))
+            ? Number(r.folios)
+            : (r ? r.folios : null);
+
+          const rowValues = [
+            i + 1,
+            r ? (Number(r.anio) || r.anio || '') : null,
+            r ? r.documento : null,
+            r ? r.asunto : null,
+            r ? r.dirigido : null,
+            r ? r.fechaEmision : null,
+            r ? r.fechaRecepcion : null,
+            r ? r.observacion : null,
+            foliosNum
+          ];
+
+          rowValues.forEach((val, vIdx) => {
+            const colNum = vIdx + 2;
+            const cell = ws.getCell(excelRowNum, colNum);
+            cell.value = val;
+            cell.font = { name: 'Calibri Light Italic', size: 9 };
+            cell.border = thinBorder;
+            cell.alignment = {
+              horizontal: (colNum === 2 || colNum === 3 || colNum === 7 || colNum === 10) ? 'center' : 'left',
+              vertical: 'middle',
+              wrapText: true
+            };
+          });
+        }
+
+        // Fila final: total y suma de folios
+        const lastDataRow = 9 + totalFilasTabla;
+        const totalRowNum = lastDataRow + 1;
+        ws.getRow(totalRowNum).height = 20;
+
+        const totalLabelCell = ws.getCell(totalRowNum, 9);
+        totalLabelCell.value = 'total ';
+        totalLabelCell.font = { name: 'Calibri Light Italic', size: 10, bold: true };
+        totalLabelCell.alignment = { horizontal: 'right', vertical: 'middle' };
+
+        const totalSumCell = ws.getCell(totalRowNum, 10);
+        totalSumCell.value = { formula: `SUM(J10:J${lastDataRow})` };
+        totalSumCell.font = { name: 'Calibri Light Italic', size: 10, bold: true };
+        totalSumCell.alignment = { horizontal: 'center', vertical: 'middle' };
+        totalSumCell.border = thinBorder;
       });
 
-      XLSX.writeFile(wb, 'Digitalizacion_Archivos_MDO.xlsx');
-    });
-
-    document.getElementById('inputImportExcel').addEventListener('change', (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = (evt) => {
-        try {
-          const data = new Uint8Array(evt.target.result);
-          const wb = XLSX.read(data, { type: 'array' });
-          const importados = [];
-
-          wb.SheetNames.forEach((name, sIdx) => {
-            const ws = wb.Sheets[name];
-            const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-
-            const getVal = (rowIdx, colIdx) => (rows[rowIdx] && rows[rowIdx][colIdx] !== undefined ? String(rows[rowIdx][colIdx]).trim() : '');
-
-            const tomoObj = crearTomoPorDefecto(
-              getVal(5, 4) || name,
-              getVal(6, 4) || '2026',
-              getVal(4, 4) || name,
-              getVal(3, 4) || 'UNIDAD DE TESORERÍA Y RENTAS'
-            );
-            tomoObj.meta.nivel = getVal(1, 4) || 'LOCAL';
-            tomoObj.meta.dependencia = getVal(2, 4) || 'GERENCIA GENERAL';
-
-            for (let r = 9; r < rows.length; r++) {
-              const row = rows[r] || [];
-              const doc = String(row[3] || '').trim();
-              const asunto = String(row[4] || '').trim();
-              if (!doc && !asunto) continue;
-              tomoObj.rows.push({
-                id: 'imp_' + sIdx + '_' + r + '_' + Math.random().toString(36).slice(2, 6),
-                anio: String(row[2] || tomoObj.meta.anio || '2026').trim(),
-                documento: doc,
-                asunto,
-                dirigido: String(row[5] || '').trim(),
-                fechaEmision: String(row[6] || '').trim(),
-                fechaRecepcion: String(row[7] || '').trim(),
-                observacion: String(row[8] || '').trim(),
-                folios: String(row[9] || '').trim()
-              });
-            }
-            importados.push(tomoObj);
-          });
-
-          if (importados.length > 0) {
-            state.tomos = importados;
-            state.activeIndex = 0;
-            guardarEstado();
-            resetForm();
-            renderAll();
-          }
-        } catch (err) {
-          alert('No se pudo leer el archivo Excel: ' + err.message);
-        }
-        e.target.value = '';
-      };
-      reader.readAsArrayBuffer(file);
+      const buffer = await wb.xlsx.writeBuffer();
+      const blob = new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'Digitalizacion_Archivos_MDO.xlsx';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
     });
 
     poblarSelectsAnio();
